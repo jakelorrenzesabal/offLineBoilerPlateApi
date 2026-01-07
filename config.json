@@ -1,0 +1,19 @@
+{
+  "database": {
+      "host": "localhost",
+      "port": 3306,
+      "user": "root",   
+      "password": "root",
+     "database": "api_backend_boilerplate"
+  },
+  "secret": "jakegwapo123*", 
+  "emailFrom": "info@node-mysql-signup-verification-api.com",
+  "smtpOptions": {
+      "host": "smtp.ethereal.email", 
+      "port": 587,
+      "auth": {
+          "user":"haylee.tremblay59@ethereal.email",
+          "pass":"ZtfFDatY5qQcr1Ncmq"
+      }
+  }
+}
