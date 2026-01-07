@@ -883,6 +883,61 @@ Size: 470 B
 }
 
 ================================================================================
+File: controllers\chat.controller.js
+Size: 1.24 kB
+================================================================================
+
+const { ChatOpenAI } = require('@langchain/openai');
+const { initVectorStore } = require('../rag/vectorStore');
+
+exports.chatController = async (req, res) => {
+  try {
+    const { message } = req.body;
+    const user = req.user;
+
+    const vectorStore = await initVectorStore();
+
+    // 1️⃣ RAG search
+    const docs = await vectorStore.similaritySearch(message, 4);
+    const context = docs.map(d => d.pageContent).join('\n');
+
+    // 2️⃣ System rules
+    const systemPrompt = `
+You are an AI assistant for this system.
+
+User role: ${user.role}
+
+Rules:
+- Use ONLY the provided documentation
+- Do NOT guess
+- Do NOT expose passwords, tokens, or secrets
+- If unsure, say you do not know
+`;
+
+    // 3️⃣ AI model
+   const model = new ChatOpenAI({
+  modelName: 'gpt-4.1-mini',
+  temperature: 0,
+  apiKey: process.env.OPENAI_API_KEY
+});
+
+    const response = await model.invoke([
+      { role: 'system', content: systemPrompt },
+      { role: 'system', content: context },
+      { role: 'user', content: message }
+    ]);
+
+    res.json({ reply: response.content });
+
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({
+      message: 'AI service error'
+    });
+  }
+};
+
+================================================================================
 File: models\activitylog.model.js
 Size: 682 B
 ================================================================================
@@ -967,7 +1022,7 @@ function model(sequelize) {
 
 ================================================================================
 File: package.json
-Size: 958 B
+Size: 1.13 kB
 ================================================================================
 
 {
@@ -985,18 +1040,23 @@ Size: 958 B
   "license": "ISC",
   "description": "",
   "dependencies": {
+    "@langchain/core": "^1.1.11",
+    "@langchain/openai": "^1.2.1",
+    "@langchain/textsplitters": "^1.0.1",
     "bcryptjs": "^2.4.3",
     "body-parser": "^1.20.3",
     "cookie-parser": "^1.4.6",
     "cors": "^2.8.5",
-    "dotenv": "^16.5.0",
+    "dotenv": "^16.6.1",
     "express": "^4.21.0",
     "express-jwt": "^8.4.1",
     "folder2txt": "^1.0.2",
     "joi": "^17.13.3",
     "jsonwebtoken": "^9.0.2",
+    "langchain": "^0.2.18",
     "mysql2": "^3.11.3",
     "nodemailer": "^6.9.15",
+    "openai": "^6.15.0",
     "rootpath": "^0.1.2",
     "sequelize": "^6.37.3",
     "swagger-ui-express": "^5.0.1",
@@ -1009,6 +1069,79 @@ Size: 958 B
 
 
 ================================================================================
+File: rag\ingest.js
+Size: 633 B
+================================================================================
+
+import { OpenAIEmbeddings } from "@langchain/openai";
+import { RecursiveCharacterTextSplitter } from "langchain/text_splitter";
+import { MemoryVectorStore } from "langchain/vectorstores/memory";
+import fs from "fs";
+
+const embeddings = new OpenAIEmbeddings({
+  apiKey: process.env.OPENAI_API_KEY
+});
+
+const docs = fs.readFileSync("./rag-data/error-codes.md", "utf8");
+
+const splitter = new RecursiveCharacterTextSplitter({
+  chunkSize: 500,
+  chunkOverlap: 50
+});
+
+const chunks = await splitter.createDocuments([docs]);
+
+export const vectorStore = await MemoryVectorStore.fromDocuments(
+  chunks,
+  embeddings
+);
+
+================================================================================
+File: rag\vectorStore.js
+Size: 1.12 kB
+================================================================================
+
+const fs = require('fs');
+const path = require('path');
+
+const { RecursiveCharacterTextSplitter } = require('langchain/text_splitter'); // latest versions
+const { OpenAIEmbeddings } = require('@langchain/openai');
+const { MemoryVectorStore } = require('langchain/vectorstores/memory');              // updated import
+
+let vectorStore;
+
+async function initVectorStore() {
+  if (vectorStore) return vectorStore;
+
+  // Load your documents
+  const files = ['user-manual.md', 'system-rules.md', 'error-codes.md'];
+  let content = '';
+
+  for (const file of files) {
+    content += fs.readFileSync(path.join(__dirname, '../rag-data', file), 'utf8') + '\n';
+  }
+
+  // Split content into chunks
+  const splitter = new RecursiveCharacterTextSplitter({
+    chunkSize: 500,
+    chunkOverlap: 50
+  });
+
+  const docs = await splitter.createDocuments([content]);
+
+  // Create memory vector store
+  vectorStore = await MemoryVectorStore.fromDocuments(
+    docs,
+    new OpenAIEmbeddings({ apiKey: process.env.OPENAI_API_KEY })
+  );
+
+  return vectorStore;
+}
+
+module.exports = { initVectorStore };
+
+
+================================================================================
 File: README.md
 Size: 36 B
 ================================================================================
@@ -1017,41 +1150,82 @@ Size: 36 B
  
 
 ================================================================================
+File: routes\chat.routes.js
+Size: 280 B
+================================================================================
+
+const express = require('express');
+const { chatController } = require('../controllers/chat.controller');
+const authorize = require('../_middleware/authorize');
+
+const router = express.Router();
+
+router.post('/chat', authorize(), chatController);
+
+module.exports = router;
+
+================================================================================
 File: server.js
-Size: 1.17 kB
+Size: 1.46 kB
 ================================================================================
 
 require('rootpath')();
-const express = require('express');
-const app = express();
-const cors = require('cors');
-const errorHandler = require('_middleware/error-handler');
-const path = require('path');
-const bodyParser = require('body-parser')
-const cookieParser = require('cookie-parser');
-// Configure CORS once with specific options
-// specify the frontend origin
-// allow cookies and other credentials to be sent
-app.use(cors({origin: 'http://localhost:4200', credentials: true }));
+require('dotenv').config();
 
+const express = require('express');
+const cors = require('cors');
+const path = require('path');
+const bodyParser = require('body-parser');
+const cookieParser = require('cookie-parser');
+
+const errorHandler = require('_middleware/error-handler');
+const chatRoutes = require('./routes/chat.routes');
+
+const app = express();
+
+/* =======================
+   CORS (ONLY ONCE)
+======================= */
+app.use(cors({
+  origin: 'http://localhost:4200',
+  credentials: true
+}));
+
+/* =======================
+   BODY PARSERS
+======================= */
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
-app.use(cors());
-
-app.use(bodyParser.urlencoded({ extended: false }));
 app.use(bodyParser.json());
+app.use(bodyParser.urlencoded({ extended: false }));
 app.use(cookieParser());
 
-app.use(express.static(path.join(__dirname, 'products')));
-
-app.use(cors({ origin: (origin, callback) => callback(null, true), credentials: true }));
+/* =======================
+   ROUTES
+======================= */
+app.use('/api', chatRoutes);
 app.use('/accounts', require('./accounts/account.controller'));
 app.use('/api-docs', require('./_helpers/swagger'));
 
+/* =======================
+   STATIC FILES
+======================= */
+app.use(express.static(path.join(__dirname, 'products')));
+
+/* =======================
+   ERROR HANDLER (LAST)
+======================= */
 app.use(errorHandler);
 
-const port = process.env.NODE_ENV === 'production' ? (process.env.PORT || 80) : 4000;
-app.listen(port, () => console.log('Server listening on port ' + port));
+/* =======================
+   SERVER
+======================= */
+const port = process.env.PORT || 4000;
+
+app.listen(port, () => {
+  console.log(`🚀 Server running on port ${port}`);
+});
+
 
 ================================================================================
 File: swagger.yaml
